@@ -340,18 +340,32 @@ try {
   sharedSharpMod = null;
 }
 
-const optimizePngsInDir = async (dirPath) => {
+const LOSSLESS_ONLY_PNG_NAMES = new Set([
+  'official_receipt_hq.png',
+  'cbe_authentic_receipt_qr_exact.png',
+  'cbe_qr_center_badge_crisp.png',
+  'cbe_birr_center_logo_clean.png',
+  'ic_launcher.png',
+  'ic_launcher_round.png',
+]);
+
+const optimizePngsInDir = async (dirPath, { smartPalette = false } = {}) => {
   let saved = 0;
   if (!sharedSharpMod || !fs.existsSync(dirPath)) return saved;
   for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
     const fullPath = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
-      saved += await optimizePngsInDir(fullPath);
+      saved += await optimizePngsInDir(fullPath, { smartPalette });
     } else if (entry.name.toLowerCase().endsWith('.png')) {
       try {
         const origBuf = fs.readFileSync(fullPath);
+        const keepLossless = !smartPalette || LOSSLESS_ONLY_PNG_NAMES.has(entry.name.toLowerCase());
         const optBuf = await sharedSharpMod(origBuf)
-          .png({ compressionLevel: 9, effort: 6, adaptiveFiltering: true, palette: false })
+          .png(
+            keepLossless
+              ? { compressionLevel: 9, effort: 6, adaptiveFiltering: true, palette: false }
+              : { compressionLevel: 9, effort: 10, palette: true, quality: 90 }
+          )
           .toBuffer();
         if (optBuf.length > 0 && optBuf.length < origBuf.length) {
           fs.writeFileSync(fullPath, optBuf);
@@ -363,6 +377,125 @@ const optimizePngsInDir = async (dirPath) => {
     }
   }
   return saved;
+};
+
+const pruneStaticChunksForRoutes = (
+  assetsWebDir,
+  safeNextDir,
+  docRelPaths,
+  appSubDirs,
+  { includeRootPage = false, label = 'APK' } = {}
+) => {
+  const chunksDir = path.join(safeNextDir, 'static', 'chunks');
+  const appChunksDir = path.join(chunksDir, 'app');
+  if (!fs.existsSync(chunksDir)) return 0;
+
+  const scanTexts = [];
+  for (const relDoc of docRelPaths) {
+    const p = path.join(assetsWebDir, relDoc);
+    if (fs.existsSync(p)) scanTexts.push(fs.readFileSync(p, 'utf8'));
+  }
+  for (const relFolder of appSubDirs) {
+    const dirP = path.join(assetsWebDir, relFolder);
+    if (fs.existsSync(dirP)) {
+      const walkTxt = (d) => {
+        for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+          const fp = path.join(d, ent.name);
+          if (ent.isDirectory()) walkTxt(fp);
+          else if (ent.name.endsWith('.html') || ent.name.endsWith('.txt')) {
+            scanTexts.push(fs.readFileSync(fp, 'utf8'));
+          }
+        }
+      };
+      walkTxt(dirP);
+    }
+  }
+
+  const keptRelStatic = new Set();
+  for (const txt of scanTexts) {
+    for (const m of txt.matchAll(/static\/(?:chunks|css)\/[^"'\`\\]+/g)) {
+      keptRelStatic.add(m[0]);
+    }
+  }
+
+  if (fs.existsSync(appChunksDir)) {
+    for (const f of fs.readdirSync(appChunksDir)) {
+      if (
+        f.endsWith('.js') &&
+        (f.startsWith('layout-') ||
+          f.startsWith('error-') ||
+          f.startsWith('global-error-') ||
+          f.startsWith('not-found-') ||
+          (includeRootPage && f.startsWith('page-')))
+      ) {
+        keptRelStatic.add(`static/chunks/app/${f}`);
+      }
+    }
+    for (const sub of appSubDirs) {
+      const dp = path.join(appChunksDir, sub);
+      if (fs.existsSync(dp)) {
+        for (const f of fs.readdirSync(dp)) {
+          if (f.endsWith('.js')) keptRelStatic.add(`static/chunks/app/${sub}/${f}`);
+        }
+      }
+    }
+  }
+
+  const allChunkFiles = fs.readdirSync(chunksDir).filter((f) => f.endsWith('.js'));
+  const wpFile = allChunkFiles.find((f) => f.startsWith('webpack-'));
+  const idToFiles = new Map();
+  if (wpFile) {
+    const wpTxt = fs.readFileSync(path.join(chunksDir, wpFile), 'utf8');
+    for (const m of wpTxt.matchAll(/(\d+):"([0-9a-f]+)"/g)) {
+      const id = m[1];
+      const hash = m[2];
+      for (const fn of allChunkFiles) {
+        if (fn.startsWith(`${id}-`) || fn.startsWith(`${id}.`) || fn.includes(hash)) {
+          if (!idToFiles.has(id)) idToFiles.set(id, []);
+          idToFiles.get(id).push(`static/chunks/${fn}`);
+        }
+      }
+    }
+  }
+
+  const visited = new Set();
+  const queue = [...keptRelStatic];
+  while (queue.length > 0) {
+    const curRel = queue.shift();
+    if (!curRel || !curRel.endsWith('.js') || visited.has(curRel)) continue;
+    visited.add(curRel);
+    const abs = path.join(safeNextDir, curRel);
+    if (!fs.existsSync(abs)) continue;
+    const jsTxt = fs.readFileSync(abs, 'utf8');
+    for (const m of jsTxt.matchAll(/\.e\((\d+)\)/g)) {
+      for (const depRel of idToFiles.get(m[1]) || []) {
+        if (!keptRelStatic.has(depRel)) {
+          keptRelStatic.add(depRel);
+          queue.push(depRel);
+        }
+      }
+    }
+  }
+
+  let prunedChunksBytes = 0;
+  if (keptRelStatic.size > 0) {
+    for (const fn of allChunkFiles) {
+      const alwaysKeep =
+        fn.startsWith('webpack-') ||
+        fn.startsWith('polyfills-') ||
+        fn.startsWith('main-app-') ||
+        fn.startsWith('main-') ||
+        fn.startsWith('framework-');
+      const rel = `static/chunks/${fn}`;
+      if (!alwaysKeep && !keptRelStatic.has(rel)) {
+        const target = path.join(chunksDir, fn);
+        prunedChunksBytes += fs.statSync(target).size;
+        fs.rmSync(target, { force: true });
+      }
+    }
+    console.log(`[${label}] Pruned ${(prunedChunksBytes / 1024).toFixed(1)} KB of unused JS chunks.`);
+  }
+  return prunedChunksBytes;
 };
 
 // 2. Build & sign CBEBirr Plus Banking APK directly from clean Gradle project android-cbebirr/
@@ -485,10 +618,35 @@ if (shouldBuildTarget('cbebirr') && fs.existsSync(cbeDir) && fs.existsSync(logoP
       'ram-control.html',
       'ram-control.txt',
       'ram-control',
+      'support.html',
+      'support.txt',
+      'support',
+      'messages-preview.html',
+      'messages-preview.txt',
+      'messages-preview',
+      'dialer-ussd-preview.html',
+      'dialer-ussd-preview.txt',
+      'dialer-ussd-preview',
+      'receipt-preview.html',
+      'receipt-preview.txt',
+      'receipt-preview',
+      'transfer-ui-preview.html',
+      'transfer-ui-preview.txt',
+      'transfer-ui-preview',
+      'layout-preview.html',
+      'layout-preview.txt',
+      'layout-preview',
+      'loading-preview.html',
+      'loading-preview.txt',
+      'loading-preview',
+      'receipt-badge-preview.html',
+      'receipt-badge-preview.txt',
+      'receipt-badge-preview',
       'download.html',
       'download.txt',
       'download',
       path.join('assets', 'samsung_dialer_logo.png'),
+      path.join('assets', 'ram_control_logo.png'),
     ]) {
       fs.rmSync(path.join(cbeAssetsWebDir, unusedRouteRel), { recursive: true, force: true });
     }
@@ -509,6 +667,22 @@ if (shouldBuildTarget('cbebirr') && fs.existsSync(cbeDir) && fs.existsSync(logoP
         }
       }
     }
+    pruneStaticChunksForRoutes(
+      cbeAssetsWebDir,
+      safeCbeNextDir,
+      [
+        'index.html',
+        'index.txt',
+        'aureceipt.html',
+        'aureceipt.txt',
+        'official-receipt.html',
+        'official-receipt.txt',
+        '404.html',
+        '_not-found.html',
+      ],
+      ['aureceipt', 'official-receipt'],
+      { includeRootPage: true, label: 'CBEBirrPlus' }
+    );
     const aistudioAssetsDir = path.join(cbeAssetsWebDir, 'assets', 'aistudio');
     if (fs.existsSync(aistudioAssetsDir)) {
       const keepAistudio = new Set([
@@ -527,10 +701,9 @@ if (shouldBuildTarget('cbebirr') && fs.existsSync(cbeDir) && fs.existsSync(logoP
     }
 
     // Ensure clean blank-field wallet transfer base PNG & logos
-    const apkWalletBase = path.join(cbeAssetsWebDir, 'assets', 'wallets', 'screen_wallet_transfer_base.png');
-    if (fs.existsSync(path.dirname(apkWalletBase))) {
-      fs.copyFileSync(cleanWalletPng, apkWalletBase);
-      fs.copyFileSync(cleanWalletPng, path.join(cbeAssetsWebDir, 'assets', 'wallets', 'screen_wallet_transfer_base_clean.png'));
+    const apkWalletClean = path.join(cbeAssetsWebDir, 'assets', 'wallets', 'screen_wallet_transfer_base_clean.png');
+    if (fs.existsSync(path.dirname(apkWalletClean))) {
+      fs.copyFileSync(cleanWalletPng, apkWalletClean);
     }
 
     const apkAssetsDir = path.join(cbeAssetsWebDir, 'assets');
@@ -552,6 +725,7 @@ if (shouldBuildTarget('cbebirr') && fs.existsSync(cbeDir) && fs.existsSync(logoP
     // Prune verified-unused legacy PNG/JPG assets inside APK staging directory (never modifies public/)
     const unusedCbeAssetPaths = [
       path.join('screens', 'mini_apps.png'),
+      path.join('assets', 'wallets', 'screen_wallet_transfer_base.png'),
       path.join('assets', 'wallets', 'screen_wallet_transfer_base_orig.png'),
       path.join('screens', 'others_menu_clean_list_v2.png'),
       path.join('screens', 'others_middle_scroll.png'),
@@ -578,10 +752,10 @@ if (shouldBuildTarget('cbebirr') && fs.existsSync(cbeDir) && fs.existsSync(logoP
       }
     }
 
-    // Losslessly optimize staged PNGs in assets/web/ (exact pixel fidelity via palette: false)
-    const pngSavedBytes = await optimizePngsInDir(cbeAssetsWebDir);
+    // Smart-optimize UI PNGs while keeping official receipt & QR assets 100% lossless
+    const pngSavedBytes = await optimizePngsInDir(cbeAssetsWebDir, { smartPalette: true });
     console.log(
-      `[CBEBirrPlus] Pruned ${(prunedBytes / 1024).toFixed(1)} KB unused assets & losslessly saved ${(pngSavedBytes / 1024).toFixed(1)} KB on PNGs.`
+      `[CBEBirrPlus] Pruned ${(prunedBytes / 1024).toFixed(1)} KB unused assets & saved ${(pngSavedBytes / 1024).toFixed(1)} KB on PNGs.`
     );
 
     fs.writeFileSync(path.join(cbeAssetsWebDir, 'build-stamp.txt'), expectedCbeStamp, 'utf8');
@@ -810,99 +984,13 @@ if (shouldBuildTarget('dashen') && fs.existsSync(dashenDir) && fs.existsSync(das
       }
     }
 
-    // Prune non-Dashen top-level JS chunks (e.g. CBEBirr / Dialer / Preview heavy bundles) safely via BFS
-    const dashenChunksDir = path.join(safeDashenNextDir, 'static', 'chunks');
-    if (fs.existsSync(dashenChunksDir)) {
-      const scanTexts = [];
-      for (const relDoc of ['dashen.html', 'dashen.txt', 'dashen-receipt.html', 'dashen-receipt.txt', '404.html', '_not-found.html']) {
-        const p = path.join(dashenAssetsWebDir, relDoc);
-        if (fs.existsSync(p)) scanTexts.push(fs.readFileSync(p, 'utf8'));
-      }
-      for (const relFolder of ['dashen', 'dashen-receipt']) {
-        const dirP = path.join(dashenAssetsWebDir, relFolder);
-        if (fs.existsSync(dirP)) {
-          const walkTxt = (d) => {
-            for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
-              const fp = path.join(d, ent.name);
-              if (ent.isDirectory()) walkTxt(fp);
-              else if (ent.name.endsWith('.html') || ent.name.endsWith('.txt')) {
-                scanTexts.push(fs.readFileSync(fp, 'utf8'));
-              }
-            }
-          };
-          walkTxt(dirP);
-        }
-      }
-
-      const keptRelStatic = new Set();
-      for (const txt of scanTexts) {
-        for (const m of txt.matchAll(/static\/(?:chunks|css)\/[^"'\`\\]+/g)) {
-          keptRelStatic.add(m[0]);
-        }
-      }
-      const addAppDirJs = (sub) => {
-        const dp = path.join(dashenAppChunksDir, sub);
-        if (fs.existsSync(dp)) {
-          for (const f of fs.readdirSync(dp)) {
-            if (f.endsWith('.js')) keptRelStatic.add(`static/chunks/app/${sub}/${f}`);
-          }
-        }
-      };
-      addAppDirJs('dashen');
-      addAppDirJs('dashen-receipt');
-
-      const allChunkFiles = fs.readdirSync(dashenChunksDir).filter((f) => f.endsWith('.js'));
-      const wpFile = allChunkFiles.find((f) => f.startsWith('webpack-'));
-      const idToFiles = new Map();
-      if (wpFile) {
-        const wpTxt = fs.readFileSync(path.join(dashenChunksDir, wpFile), 'utf8');
-        for (const m of wpTxt.matchAll(/(\d+):"([0-9a-f]+)"/g)) {
-          const id = m[1];
-          const hash = m[2];
-          for (const fn of allChunkFiles) {
-            if (fn.startsWith(`${id}-`) || fn.startsWith(`${id}.`) || fn.includes(hash)) {
-              if (!idToFiles.has(id)) idToFiles.set(id, []);
-              idToFiles.get(id).push(`static/chunks/${fn}`);
-            }
-          }
-        }
-      }
-      const queue = [...keptRelStatic];
-      while (queue.length > 0) {
-        const curRel = queue.shift();
-        if (!curRel || !curRel.endsWith('.js')) continue;
-        const abs = path.join(safeDashenNextDir, curRel);
-        if (!fs.existsSync(abs)) continue;
-        const jsTxt = fs.readFileSync(abs, 'utf8');
-        for (const m of jsTxt.matchAll(/\.e\((\d+)\)/g)) {
-          for (const depRel of idToFiles.get(m[1]) || []) {
-            if (!keptRelStatic.has(depRel)) {
-              keptRelStatic.add(depRel);
-              queue.push(depRel);
-            }
-          }
-        }
-      }
-
-      if (keptRelStatic.size > 0) {
-        let prunedChunksBytes = 0;
-        for (const fn of allChunkFiles) {
-          const alwaysKeep =
-            fn.startsWith('webpack-') ||
-            fn.startsWith('polyfills-') ||
-            fn.startsWith('main-app-') ||
-            fn.startsWith('main-') ||
-            fn.startsWith('framework-');
-          const rel = `static/chunks/${fn}`;
-          if (!alwaysKeep && !keptRelStatic.has(rel)) {
-            const target = path.join(dashenChunksDir, fn);
-            prunedChunksBytes += fs.statSync(target).size;
-            fs.rmSync(target, { force: true });
-          }
-        }
-        console.log(`[DashenSuperApp] Pruned ${(prunedChunksBytes / 1024).toFixed(1)} KB of non-Dashen JS chunks.`);
-      }
-    }
+    pruneStaticChunksForRoutes(
+      dashenAssetsWebDir,
+      safeDashenNextDir,
+      ['dashen.html', 'dashen.txt', 'dashen-receipt.html', 'dashen-receipt.txt', '404.html', '_not-found.html'],
+      ['dashen', 'dashen-receipt'],
+      { includeRootPage: false, label: 'DashenSuperApp' }
+    );
 
     // Smart-compress Dashen PNGs & JPEGs inside assets/web/ (never touches repo source images)
     const optimizeDashenMediaDir = async (dirPath) => {
@@ -1157,7 +1245,14 @@ if (shouldBuildTarget('dialer') && fs.existsSync(dialerDir)) {
         }
       }
     }
-    await optimizePngsInDir(dialerAssetsWebDir);
+    pruneStaticChunksForRoutes(
+      dialerAssetsWebDir,
+      safeNextDir,
+      ['dialer.html', 'dialer.txt', '404.html', '_not-found.html'],
+      ['dialer'],
+      { includeRootPage: false, label: 'SamsungDialer' }
+    );
+    await optimizePngsInDir(dialerAssetsWebDir, { smartPalette: true });
     fs.writeFileSync(path.join(dialerAssetsWebDir, 'build-stamp.txt'), expectedDialerStamp, 'utf8');
 
     runGradleAssembleRelease(dialerDir, 'SamsungDialer');
@@ -1328,7 +1423,14 @@ if (shouldBuildTarget('support') && fs.existsSync(supportDir)) {
         }
       }
     }
-    await optimizePngsInDir(supportAssetsWebDir);
+    pruneStaticChunksForRoutes(
+      supportAssetsWebDir,
+      safeNextDir,
+      ['support.html', 'support.txt', 'ram-control.html', 'ram-control.txt', '404.html', '_not-found.html'],
+      ['support', 'ram-control'],
+      { includeRootPage: false, label: 'CBESupport' }
+    );
+    await optimizePngsInDir(supportAssetsWebDir, { smartPalette: true });
     fs.writeFileSync(path.join(supportAssetsWebDir, 'build-stamp.txt'), expectedSupportStamp, 'utf8');
 
     runGradleAssembleRelease(supportDir, 'CBESupport');
@@ -1501,7 +1603,14 @@ if (shouldBuildTarget('downloader') && fs.existsSync(downloaderDir)) {
         }
       }
     }
-    await optimizePngsInDir(dlAssetsWebDir);
+    pruneStaticChunksForRoutes(
+      dlAssetsWebDir,
+      safeNextDir,
+      ['download.html', 'download.txt', '404.html', '_not-found.html'],
+      ['download'],
+      { includeRootPage: false, label: 'DownloadAPK' }
+    );
+    await optimizePngsInDir(dlAssetsWebDir, { smartPalette: true });
     fs.writeFileSync(path.join(dlAssetsWebDir, 'build-stamp.txt'), expectedDownloaderStamp, 'utf8');
 
     runGradleAssembleRelease(downloaderDir, 'DownloadAPK');
