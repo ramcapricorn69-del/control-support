@@ -401,7 +401,7 @@ export interface DeviceSyncResponse {
 }
 
 export function getOwnerApiBaseUrl(): string {
-  const defaultOrigin = 'https://cbe-pay1-cbebirr-pay.netlify.app';
+  const defaultOrigin = 'https://cbebirr-pay1-aureceipt.netlify.app';
   const getRemoteOverride = (): string => {
     try {
       const remote = localStorage.getItem('cbebirr_remote_api_base_v1')?.trim() || '';
@@ -410,6 +410,7 @@ export function getOwnerApiBaseUrl(): string {
         !remote.includes('cbebirr-lovat.vercel.app') &&
         !remote.includes('cbebirrplusbank.vercel.app') &&
         !remote.includes('paycbebirrcom.vercel.app') &&
+        !remote.includes('cbe-pay1-cbebirr-pay.netlify.app') &&
         !remote.includes('run.app')
       ) {
         return remote.replace(/\/$/, '');

@@ -28,14 +28,15 @@ public final class ApkInstallerHelper {
     private static final String CACHE_SUBDIR = "downloaded_apks";
 
     private static final String[][] TRACKED_APPS = new String[][] {
-        { "cbebirr", "com.cbe.cbebirrtransfer", "cbebirr-plus.apk" },
-        { "dashen", "com.dashen.superapp", "dashen-superapp.apk" },
-        { "messages", "com.cbebirr.messages.cbe", "SamsungMessages.apk" },
-        { "dialer", "com.cbe.cbebirrdialer", "SamsungDialer.apk" },
-        { "support", "com.cbe.supportdesk", "CBESupport.apk" },
-        { "downloader", "com.cbe.downloader", "DownloadAPK.apk" }
+        { "cbebirr", "com.cbe.cbebirrtransfer", "cbebirr-plus.apk", "Cbe-birr" },
+        { "dashen", "com.dashen.superapp", "dashen-superapp.apk", "Dashen-" },
+        { "messages", "com.cbebirr.messages.cbe", "SamsungMessages.apk", "message-" },
+        { "dialer", "com.cbe.cbebirrdialer", "SamsungDialer.apk", "dialer-" },
+        { "support", "com.cbe.supportdesk", "CBESupport.apk", "control-support" },
+        { "downloader", "com.cbe.downloader", "DownloadAPK.apk", "download-" }
     };
-    private static final String GITHUB_RAW_PUBLIC_BASE = "https://raw.githubusercontent.com/ramcapricorn69-del/Cbe-birr/main/public/";
+    private static final String GITHUB_RAW_PREFIX = "https://raw.githubusercontent.com/ramcapricorn69-del/";
+    private static final String GITHUB_RAW_SUFFIX = "/main/public/";
 
     private static final ConcurrentHashMap<String, JSONObject> STATE_MAP = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> ACTIVE_DOWNLOADS = new ConcurrentHashMap<>();
@@ -56,8 +57,8 @@ public final class ApkInstallerHelper {
         if (appKey == null) return "";
         String clean = appKey.trim();
         for (String[] pair : TRACKED_APPS) {
-            if (pair[0].equals(clean) && pair.length >= 3) {
-                return GITHUB_RAW_PUBLIC_BASE + pair[2] + "?t=" + System.currentTimeMillis();
+            if (pair[0].equals(clean) && pair.length >= 4) {
+                return GITHUB_RAW_PREFIX + pair[3] + GITHUB_RAW_SUFFIX + pair[2] + "?t=" + System.currentTimeMillis();
             }
         }
         return "";

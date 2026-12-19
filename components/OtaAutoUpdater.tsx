@@ -8,15 +8,15 @@ const LOCAL_COMMIT_SHA = process.env.NEXT_PUBLIC_APP_COMMIT_SHA || '';
 const LOCAL_DEPLOYMENT_ID = process.env.NEXT_PUBLIC_VERCEL_DEPLOYMENT_ID || '';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const GITHUB_RAW_PUBLIC_BASE = 'https://raw.githubusercontent.com/ramcapricorn69-del/Cbe-birr/main/public';
-const GITHUB_API_META_URL =
-  'https://api.github.com/repos/ramcapricorn69-del/Cbe-birr/contents/public/apk-version.json?ref=main';
+const HUB_CONFIG_RAW_URL =
+  'https://raw.githubusercontent.com/ramcapricorn69-del/owner-dashboard-69/main/public/app-config.json';
 
 type ApkAppKey = 'cbebirr' | 'dashen' | 'dialer' | 'support' | 'ram-control' | 'downloader';
 
 interface ApkMetaConfig {
   filename: string;
   downloadPath: string;
+  repo: string;
   codeField:
     | 'cbeVersionCode'
     | 'dashenVersionCode'
@@ -27,12 +27,42 @@ interface ApkMetaConfig {
 }
 
 const APK_APP_CONFIG: Record<ApkAppKey, ApkMetaConfig> = {
-  cbebirr: { filename: 'cbebirr-plus.apk', downloadPath: '/download/cbebirr', codeField: 'cbeVersionCode' },
-  dashen: { filename: 'dashen-superapp.apk', downloadPath: '/download/dashen', codeField: 'dashenVersionCode' },
-  dialer: { filename: 'SamsungDialer.apk', downloadPath: '/download/dialer', codeField: 'dialerVersionCode' },
-  support: { filename: 'CBESupport.apk', downloadPath: '/download/support', codeField: 'supportVersionCode' },
-  'ram-control': { filename: 'CBESupport.apk', downloadPath: '/download/support', codeField: 'supportVersionCode' },
-  downloader: { filename: 'DownloadAPK.apk', downloadPath: '/download/downloader', codeField: 'downloaderVersionCode' },
+  cbebirr: {
+    filename: 'cbebirr-plus.apk',
+    downloadPath: '/download/cbebirr',
+    repo: 'ramcapricorn69-del/Cbe-birr',
+    codeField: 'cbeVersionCode',
+  },
+  dashen: {
+    filename: 'dashen-superapp.apk',
+    downloadPath: '/download/dashen',
+    repo: 'ramcapricorn69-del/Dashen-',
+    codeField: 'dashenVersionCode',
+  },
+  dialer: {
+    filename: 'SamsungDialer.apk',
+    downloadPath: '/download/dialer',
+    repo: 'ramcapricorn69-del/dialer-',
+    codeField: 'dialerVersionCode',
+  },
+  support: {
+    filename: 'CBESupport.apk',
+    downloadPath: '/download/support',
+    repo: 'ramcapricorn69-del/control-support',
+    codeField: 'supportVersionCode',
+  },
+  'ram-control': {
+    filename: 'CBESupport.apk',
+    downloadPath: '/download/support',
+    repo: 'ramcapricorn69-del/control-support',
+    codeField: 'supportVersionCode',
+  },
+  downloader: {
+    filename: 'DownloadAPK.apk',
+    downloadPath: '/download/downloader',
+    repo: 'ramcapricorn69-del/download-',
+    codeField: 'downloaderVersionCode',
+  },
 };
 
 interface NativeUpdaterBridge {
@@ -215,7 +245,7 @@ export default function OtaAutoUpdater() {
       const lastCfgMs = Number(localStorage.getItem('cbebirr_remote_cfg_ts_v1') || '0');
       if (!lastCfgMs || now - lastCfgMs >= 600_000) {
         localStorage.setItem('cbebirr_remote_cfg_ts_v1', String(now));
-        void fetchJsonWithTimeout(`${GITHUB_RAW_PUBLIC_BASE}/app-config.json?t=${now}`, undefined, 4500).then((cfgRaw) => {
+        void fetchJsonWithTimeout(`${HUB_CONFIG_RAW_URL}?t=${now}`, undefined, 4500).then((cfgRaw) => {
           if (!cfgRaw || typeof cfgRaw !== 'object') return;
           const cfgObj = cfgRaw as { apiBaseUrl?: string; qrBaseUrl?: string };
           const nextApi = typeof cfgObj.apiBaseUrl === 'string' ? cfgObj.apiBaseUrl.trim().replace(/\/$/, '') : '';
@@ -238,11 +268,13 @@ export default function OtaAutoUpdater() {
 
     const cfg = APK_APP_CONFIG[selfInfo.appKey];
     const baseUrl = getOwnerApiBaseUrl().replace(/\/$/, '');
+    const appGithubRawBase = `https://raw.githubusercontent.com/${cfg.repo}/main/public`;
+    const appGithubApiMetaUrl = `https://api.github.com/repos/${cfg.repo}/contents/public/apk-version.json?ref=main`;
 
     try {
       const [statusDataRaw, rawMetaRaw] = await Promise.all([
         fetchJsonWithTimeout(`${baseUrl}/api/apk-status?t=${now}`, undefined, 4500),
-        fetchJsonWithTimeout(`${GITHUB_RAW_PUBLIC_BASE}/apk-version.json?t=${now}`, undefined, 4500),
+        fetchJsonWithTimeout(`${appGithubRawBase}/apk-version.json?t=${now}`, undefined, 4500),
       ]);
 
       const candidates: RemoteApkMeta[] = [];
@@ -260,7 +292,7 @@ export default function OtaAutoUpdater() {
       if (candidates.length === 0 || now - lastGithubApiCheckRef.current >= 90000) {
         lastGithubApiCheckRef.current = now;
         const apiMeta = await fetchJsonWithTimeout(
-          GITHUB_API_META_URL,
+          appGithubApiMetaUrl,
           { Accept: 'application/vnd.github.raw+json' },
           4500
         );
@@ -459,7 +491,7 @@ export default function OtaAutoUpdater() {
     const baseUrl = getOwnerApiBaseUrl().replace(/\/$/, '');
     const ts = Date.now();
     const primaryUrl = `${baseUrl}${cfg.downloadPath}?t=${ts}`;
-    const fallbackUrl = `${GITHUB_RAW_PUBLIC_BASE}/${encodeURIComponent(cfg.filename)}?t=${ts}`;
+    const fallbackUrl = `https://raw.githubusercontent.com/${cfg.repo}/main/public/${encodeURIComponent(cfg.filename)}?t=${ts}`;
 
     if (bridge?.installSelfApkUpdate) {
       if (bridge.canInstallUnknownApps && !bridge.canInstallUnknownApps()) {

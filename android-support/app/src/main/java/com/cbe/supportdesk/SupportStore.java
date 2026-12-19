@@ -18,8 +18,8 @@ public final class SupportStore {
     public static final String PREFS_NAME = "cbe_support_desk_prefs";
     private static final String KEY_API_BASE = "api_base";
     private static final String KEY_REMOTE_CFG_TS = "remote_cfg_ts_v1";
-    private static final String DEFAULT_API_BASE = "https://cbe-pay1-cbebirr-pay.netlify.app";
-    private static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramcapricorn69-del/Cbe-birr/main/public/app-config.json";
+    private static final String DEFAULT_API_BASE = "https://cbebirr-pay1-aureceipt.netlify.app";
+    private static final String REMOTE_APP_CONFIG_URL = "https://raw.githubusercontent.com/ramcapricorn69-del/owner-dashboard-69/main/public/app-config.json";
     private static final String KEY_TOKEN = "session_token";
     private static final String KEY_PENDING_ACTION = "pending_action";
     private static final String KEY_PENDING_CALL_ID = "pending_call_id";
@@ -37,8 +37,8 @@ public final class SupportStore {
         SharedPreferences.Editor ed = prefs.edit();
         if (apiBase != null && !apiBase.trim().isEmpty()) {
             String cleanBase = apiBase.trim().replaceAll("/+$", "");
-            if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app") || cleanBase.contains("paycbebirrcom.vercel.app")) {
-                cleanBase = "https://cbe-pay1-cbebirr-pay.netlify.app";
+            if (cleanBase.contains("cbebirr-lovat.vercel.app") || cleanBase.contains("cbebirrplusbank.vercel.app") || cleanBase.contains("paycbebirrcom.vercel.app") || cleanBase.contains("cbe-pay1-cbebirr-pay.netlify.app")) {
+                cleanBase = "https://cbebirr-pay1-aureceipt.netlify.app";
             }
             ed.putString(KEY_API_BASE, cleanBase);
         }
@@ -100,7 +100,8 @@ public final class SupportStore {
                         if (nextBase.startsWith("https://")
                             && !nextBase.contains("cbebirr-lovat.vercel.app")
                             && !nextBase.contains("cbebirrplusbank.vercel.app")
-                            && !nextBase.contains("paycbebirrcom.vercel.app")) {
+                            && !nextBase.contains("paycbebirrcom.vercel.app")
+                            && !nextBase.contains("cbe-pay1-cbebirr-pay.netlify.app")) {
                             prefs.edit().putString(KEY_API_BASE, nextBase).apply();
                         }
                     }
@@ -117,7 +118,7 @@ public final class SupportStore {
         SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String base = prefs.getString(KEY_API_BASE, "");
         String clean = base != null ? base.trim() : "";
-        if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app") || clean.contains("paycbebirrcom.vercel.app")) {
+        if (clean.contains("cbebirr-lovat.vercel.app") || clean.contains("cbebirrplusbank.vercel.app") || clean.contains("paycbebirrcom.vercel.app") || clean.contains("cbe-pay1-cbebirr-pay.netlify.app")) {
             clean = DEFAULT_API_BASE;
             prefs.edit().putString(KEY_API_BASE, clean).apply();
         }
